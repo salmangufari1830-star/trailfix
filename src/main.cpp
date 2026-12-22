@@ -142,3 +142,17 @@ class $modify(TFHardStreak, HardStreak) {
 		m_currentPoint = m_currentPoint+l_position;
 	}
 };
+#include <Geode/modify/PlayerObject.hpp>
+class $modify(TFMirrorPlayerObject, PlayerObject) {
+    $override
+    void doReversePlayer(bool reverse) {
+        bool directionChanged = m_isGoingLeft != reverse;
+        PlayerObject::doReversePlayer(reverse);
+
+        // A mirror portal changes the wave trail direction. Old points were
+        // recorded in the previous direction and can become spatially detached.
+        if (directionChanged && m_waveTrail) {
+            m_waveTrail->reset();
+        }
+    }
+};
