@@ -1,5 +1,6 @@
 #include <Geode/Geode.hpp>
 #include <cmath>
+#include <vector>
 
 using namespace geode::prelude;
 
@@ -11,52 +12,58 @@ class $modify(TFHardStreak, HardStreak) {
 
     $override
     void updateStroke(float i_deltaTime) {
-        if (!m_drawStreak) {
-            return;
-        }
-
         clear();
 
-        if (!m_pointArray || getOpacity() == 0) {
+        if (!m_drawStreak || !m_pointArray || getOpacity() == 0) {
             return;
         }
 
-        const unsigned int l_pointCount = m_pointArray->count();
+        const size_t l_pointCount = m_pointArray->count();
         if (l_pointCount == 0) {
             return;
         }
 
-        const unsigned int l_loopCount = m_isSolid ? 1 : 2;
         const CCPoint l_position = getPosition();
-        const CCPoint l_currentPoint = m_currentPoint - l_position;
 
-        // Keep the game's point history in its original coordinate space.
-        // Portal transitions can change the streak node transform while the
-        // history is still being consumed, so only transform local copies.
-        for (unsigned int i = 0; i < l_pointCount; i++) {
-            auto* l_startNode = static_cast<PointNode*>(m_pointArray->objectAtIndex(i));
-            if (!l_startNode) {
-                continue;
+        // Build a stable local copy of the path. Do not mutate PointNode data:
+        // portal transitions can update the streak transform while points are
+        // still in the history array.
+        std::vector<CCPoint> l_trailPath;
+        l_trailPath.reserve(l_pointCount + 1);
+
+        for (size_t i = 0; i < l_pointCount; i++) {
+            auto* l_node = static_cast<PointNode*>(m_pointArray->objectAtIndex(i));
+            if (!l_node) {
+                break;
             }
 
-            CCPoint l_startPoint = l_startNode->m_point - l_position;
-            CCPoint l_endPoint = l_currentPoint;
+            const CCPoint l_point = l_node->m_point - l_position;
+            if (l_trailPath.empty() || l_trailPath.back() != l_point) {
+                l_trailPath.push_back(l_point);
+            }
+        }
 
-            if (i + 1 < l_pointCount) {
-                auto* l_endNode = static_cast<PointNode*>(m_pointArray->objectAtIndex(i + 1));
-                if (!l_endNode) {
+        const CCPoint l_currentPoint = m_currentPoint - l_position;
+        if (l_trailPath.empty() || l_trailPath.back() != l_currentPoint) {
+            l_trailPath.push_back(l_currentPoint);
+        }
+
+        if (l_trailPath.size() < 2) {
+            return;
+        }
+
+        const size_t l_loopCount = m_isSolid ? 1 : 2;
+
+        // Preserve the original render order: draw the outer/inner pass across
+        // the complete path, while keeping the original four-vertex polygons.
+        for (size_t l_loop = 0; l_loop < l_loopCount; l_loop++) {
+            for (size_t i = 0; i + 1 < l_trailPath.size(); i++) {
+                CCPoint l_segmentStart = l_trailPath[i];
+                CCPoint l_segmentEnd = l_trailPath[i + 1];
+
+                if (l_segmentStart == l_segmentEnd) {
                     continue;
                 }
-                l_endPoint = l_endNode->m_point - l_position;
-            }
-
-            if (l_startPoint == l_endPoint) {
-                continue;
-            }
-
-            for (unsigned int l_loop = 0; l_loop < l_loopCount; l_loop++) {
-                CCPoint l_segmentStart = l_startPoint;
-                CCPoint l_segmentEnd = l_endPoint;
 
                 if (m_isFlipped) {
                     CCPoint l_temp = l_segmentStart;
@@ -88,8 +95,6 @@ class $modify(TFHardStreak, HardStreak) {
                     );
                 }
 
-                // Avoid the original 0/0 path when the pulse width is below
-                // one pixel. The intended offset is zero in that case.
                 float l_mul = 0.0f;
                 if (l_size >= 1.0f && std::isfinite(l_size)) {
                     const float l_ratio = fminf(
@@ -100,10 +105,8 @@ class $modify(TFHardStreak, HardStreak) {
                 }
                 const float l_yOffset = fabsf(l_mul * fabsf(l_offset.x));
 
-                bool l_cutoff;
-                if (i + 1 < l_pointCount || l_loop != 0) {
-                    l_cutoff = false;
-                } else {
+                bool l_cutoff = false;
+                if (i + 2 == l_trailPath.size() && l_loop == 0) {
                     l_cutoff = !m_isFlipped;
                     if (!m_isFlipped && 10.0f < fabsf(ccpDistance(l_segmentStart, l_segmentEnd))) {
                         const float l_cutoffY = fabsf(l_mul * 4.0f);
@@ -162,8 +165,6 @@ class $modify(TFHardStreak, HardStreak) {
                     l_opacity *= 0.65f;
                 }
 
-                // Keep the original four-vertex polygon construction so the
-                // characteristic triangular ends and silhouette are retained.
                 drawPolygon(
                     l_verts,
                     4,
