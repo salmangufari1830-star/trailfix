@@ -1,8 +1,12 @@
 #include <Geode/Geode.hpp>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <unordered_map>
 #include <vector>
+
+#include "utilities.hpp"
 
 using namespace geode::prelude;
 
@@ -12,17 +16,78 @@ class $modify(TFHardStreak, HardStreak) {
         (void) self.setHookPriority("HardStreak::updateStroke", 99999999);
     }
 
+    void drawTriangle(CCPoint const& a, CCPoint const& b, CCPoint const& c, ccColor4B color) {
+        const unsigned int needed = m_nBufferCount + 3u;
+        if (needed > m_uBufferCapacity) {
+            const unsigned int newCapacity = std::max(
+                needed,
+                std::max(6u, m_uBufferCapacity * 2u)
+            );
+            auto* newBuffer = static_cast<ccV2F_C4B_T2F*>(
+                std::realloc(m_pBuffer, newCapacity * sizeof(ccV2F_C4B_T2F))
+            );
+            if (!newBuffer) return;
+            m_pBuffer = newBuffer;
+            m_uBufferCapacity = newCapacity;
+        }
+
+        m_pBuffer[m_nBufferCount++] = {{a.x, a.y}, color, {0.f, 0.f}};
+        m_pBuffer[m_nBufferCount++] = {{b.x, b.y}, color, {0.f, 0.f}};
+        m_pBuffer[m_nBufferCount++] = {{c.x, c.y}, color, {0.f, 0.f}};
+        m_bDirty = true;
+    }
+
+    void drawBand(
+        std::vector<CCPoint>& trailPath,
+        float halfWidth,
+        ccColor4B color
+    ) {
+        if (trailPath.size() < 2 || !std::isfinite(halfWidth) ||
+            std::fabs(halfWidth) < 0.001f) return;
+
+        const float firstOffset = m_isFlipped ? halfWidth : -halfWidth;
+        const float lastOffset = m_isFlipped ? -halfWidth : halfWidth;
+
+        std::vector<CCPoint> firstPoints;
+        std::vector<CCPoint> lastPoints;
+        std::vector<bool> firstLabels;
+        std::vector<bool> lastLabels;
+
+        std::tie(firstPoints, firstLabels) =
+            trailfix::createOffset(trailPath, firstOffset, std::fabs(halfWidth));
+        std::tie(lastPoints, lastLabels) =
+            trailfix::createOffset(trailPath, lastOffset, std::fabs(halfWidth));
+
+        if (firstPoints.size() != trailPath.size() ||
+            lastPoints.size() != trailPath.size()) return;
+
+        trailfix::fixPoints(
+            trailPath, firstOffset, firstPoints, firstLabels, lastPoints
+        );
+
+        // Collapse both sides to the center at the player's end. This keeps
+        // the pointed triangular tip instead of leaving a squared-off cap.
+        firstPoints.back() = trailPath.back();
+        lastPoints.back() = trailPath.back();
+
+        for (size_t i = 0; i + 1 < firstPoints.size(); i++) {
+            if (firstPoints[i] != firstPoints[i + 1]) {
+                drawTriangle(firstPoints[i], firstPoints[i + 1], lastPoints[i + 1], color);
+            }
+            if (lastPoints[i] != lastPoints[i + 1]) {
+                drawTriangle(lastPoints[i + 1], lastPoints[i], firstPoints[i], color);
+            }
+        }
+    }
+
     $override
     void updateStroke(float i_deltaTime) {
-        // Temporary diagnostics: log each HardStreak instance periodically.
-        // Pointer identity lets us compare the two player streak objects without
-        // assuming an undocumented P1/P2 ownership field.
         static std::unordered_map<std::uintptr_t, unsigned> l_diagFrames;
         const auto l_id = reinterpret_cast<std::uintptr_t>(this);
         const unsigned l_frame = ++l_diagFrames[l_id];
         const bool l_logThisFrame = (l_frame == 1 || l_frame % 60 == 0);
-
         const size_t l_pointCount = m_pointArray ? m_pointArray->count() : 0;
+
         if (l_logThisFrame) {
             CCPoint l_first = CCPointZero;
             CCPoint l_last = CCPointZero;
@@ -56,158 +121,44 @@ class $modify(TFHardStreak, HardStreak) {
         }
 
         clear();
+        if (!m_drawStreak || !m_pointArray || getOpacity() == 0 || l_pointCount < 2) return;
 
-        if (!m_drawStreak || !m_pointArray || getOpacity() == 0) {
-            return;
-        }
-
-        if (l_pointCount == 0) {
-            return;
-        }
-
-        const CCPoint l_position = getPosition();
-        std::vector<CCPoint> l_trailPath;
-        l_trailPath.reserve(l_pointCount + 1);
+        const CCPoint position = getPosition();
+        std::vector<CCPoint> trailPath;
+        trailPath.reserve(l_pointCount + 1);
 
         for (size_t i = 0; i < l_pointCount; i++) {
-            auto* l_node = static_cast<PointNode*>(m_pointArray->objectAtIndex(i));
-            if (!l_node) {
-                break;
-            }
-
-            const CCPoint l_point = l_node->m_point - l_position;
-            if (l_trailPath.empty() || l_trailPath.back() != l_point) {
-                l_trailPath.push_back(l_point);
-            }
+            auto* node = static_cast<PointNode*>(m_pointArray->objectAtIndex(i));
+            if (!node) break;
+            const CCPoint point = node->m_point - position;
+            if (trailPath.empty() || trailPath.back() != point) trailPath.push_back(point);
         }
 
-        const CCPoint l_currentPoint = m_currentPoint - l_position;
-        if (l_trailPath.empty() || l_trailPath.back() != l_currentPoint) {
-            l_trailPath.push_back(l_currentPoint);
+        const CCPoint currentPoint = m_currentPoint - position;
+        if (trailPath.empty() || trailPath.back() != currentPoint) {
+            trailPath.push_back(currentPoint);
         }
+        if (trailPath.size() < 2) return;
 
-        if (l_trailPath.size() < 2) {
-            return;
-        }
+        const float relativeFactor = 3.f * m_waveSize * m_pulseSize;
+        if (!std::isfinite(relativeFactor) || std::fabs(relativeFactor) < 0.001f) return;
 
-        const size_t l_loopCount = m_isSolid ? 1 : 2;
-        for (size_t l_loop = 0; l_loop < l_loopCount; l_loop++) {
-            for (size_t i = 0; i + 1 < l_trailPath.size(); i++) {
-                CCPoint l_segmentStart = l_trailPath[i];
-                CCPoint l_segmentEnd = l_trailPath[i + 1];
+        // Main colored trail. Triangles are written into HardStreak's own
+        // vertex buffer, retaining its normal Geometry Dash render pass.
+        const ccColor4B mainColor = {
+            getColor().r, getColor().g, getColor().b, getOpacity()
+        };
+        drawBand(trailPath, relativeFactor, mainColor);
 
-                if (l_segmentStart == l_segmentEnd) {
-                    continue;
-                }
-
-                if (m_isFlipped) {
-                    CCPoint l_temp = l_segmentStart;
-                    l_segmentStart = l_segmentEnd;
-                    l_segmentEnd = l_temp;
-                }
-
-                const float l_size = m_waveSize * (l_loop == 0 ? 6.0f : 2.0f) * m_pulseSize;
-                CCPoint l_offset = CCPointZero;
-                if (l_size >= 1.0f && std::isfinite(l_size)) {
-                    float l_angle = (atan2f(
-                        l_segmentEnd.y - l_segmentStart.y,
-                        l_segmentEnd.x - l_segmentStart.x
-                    ) * 180.0f) / 3.141593f + 90.0f;
-
-                    if (l_angle <= 360.0f) {
-                        if (l_angle > 0.0f) l_angle += 360.0f;
-                    } else {
-                        l_angle -= 360.0f;
-                    }
-
-                    l_angle = (l_angle * 3.141593f) / 180.0f;
-                    l_offset = CCPoint(
-                        cosf(l_angle) * l_size * 0.5f,
-                        sinf(l_angle) * l_size * 0.5f
-                    );
-                }
-
-                float l_mul = 0.0f;
-                if (l_size >= 1.0f && std::isfinite(l_size)) {
-                    const float l_ratio = fminf(
-                        1.0f,
-                        fmaxf(0.0f, fabsf(l_offset.x) / (l_size * 0.5f))
-                    );
-                    l_mul = tanf(asinf(l_ratio));
-                }
-                const float l_yOffset = fabsf(l_mul * fabsf(l_offset.x));
-
-                bool l_cutoff = false;
-                if (i + 2 == l_trailPath.size() && l_loop == 0) {
-                    l_cutoff = !m_isFlipped;
-                    if (!m_isFlipped && 10.0f < fabsf(ccpDistance(l_segmentStart, l_segmentEnd))) {
-                        const float l_cutoffY = fabsf(l_mul * 4.0f);
-                        l_segmentEnd.x -= 4.0f;
-                        if (l_segmentEnd.y <= l_segmentStart.y) {
-                            l_segmentEnd.y += l_cutoffY;
-                        } else {
-                            l_segmentEnd.y -= l_cutoffY;
-                        }
-                    }
-                }
-
-                CCPoint l_verts[4] = {
-                    l_segmentStart, l_segmentStart,
-                    l_segmentEnd, l_segmentEnd
-                };
-                CCPoint l_bounds = CCPoint(fabsf(l_offset.x), l_yOffset);
-                if (l_verts[3].y <= l_verts[1].y) l_bounds.y = -l_bounds.y;
-
-                const bool l_startYLessThanEndY = l_verts[1].y < l_verts[3].y;
-                l_verts[1] -= l_bounds;
-                l_verts[3] += l_bounds;
-
-                if (l_loop != 0) {
-                    l_segmentStart += l_bounds;
-                    l_segmentEnd -= l_bounds;
-                }
-
-                if (l_startYLessThanEndY) {
-                    l_verts[0] = l_verts[1];
-                    l_verts[1] = l_segmentStart;
-                    l_verts[2] = l_verts[3];
-                    l_verts[3] = l_segmentEnd;
-                } else {
-                    l_verts[0] = l_segmentStart;
-                    l_verts[2] = l_segmentEnd;
-                }
-
-                if (l_cutoff) {
-                    l_verts[2] = l_segmentEnd;
-                    l_verts[3] = l_segmentEnd;
-                }
-
-                l_verts[0] = l_verts[0] - l_offset;
-                l_verts[1] = l_verts[1] + l_offset;
-                l_verts[2] = l_verts[2] + l_offset;
-                l_verts[3] = l_verts[3] - l_offset;
-
-                _ccColor3B l_color = {255, 255, 255};
-                float l_opacity = getOpacity() / 255.0f;
-                if (l_loop == 0) {
-                    l_color = getColor();
-                } else {
-                    l_opacity *= 0.65f;
-                }
-
-                drawPolygon(
-                    l_verts,
-                    4,
-                    {
-                        l_color.r / 255.0f,
-                        l_color.g / 255.0f,
-                        l_color.b / 255.0f,
-                        l_opacity
-                    },
-                    0.0f,
-                    {0, 0, 0, 0}
-                );
-            }
+        // The original draw-fix algorithm adds a soft inner layer for
+        // non-solid trails. Keep it so the trail remains visually readable
+        // when its normal render path overlaps foreground objects.
+        if (!m_isSolid) {
+            const GLubyte innerOpacity = static_cast<GLubyte>(
+                std::clamp(static_cast<float>(getOpacity()) * 0.65f, 0.f, 255.f)
+            );
+            const ccColor4B innerColor = {255, 255, 255, innerOpacity};
+            drawBand(trailPath, relativeFactor / 3.f, innerColor);
         }
     }
 };
