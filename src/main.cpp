@@ -4,6 +4,7 @@
 using namespace geode::prelude;
 
 #include <Geode/modify/HardStreak.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 class $modify(TFHardStreak, HardStreak) {
 	static void onModify(auto& self) {
 		(void) self.setHookPriority("HardStreak::updateStroke", 99999999);
@@ -141,4 +142,19 @@ class $modify(TFHardStreak, HardStreak) {
 		}
 		m_currentPoint = m_currentPoint+l_position;
 	}
+};
+
+// Keep the wave trail history aligned when a mirror portal reverses the player.
+class $modify(TFMirrorPlayerObject, PlayerObject) {
+    void doReversePlayer(bool reverse) {
+        bool directionChanged = m_isGoingLeft != reverse;
+        PlayerObject::doReversePlayer(reverse);
+
+        // Mirror portals can reverse the player without the normal streak reset path.
+        // Add an anchor at the player's post-reversal world position so the next
+        // trail segment does not connect across the direction/coordinate change.
+        if (directionChanged && m_isDart && m_waveTrail) {
+            m_waveTrail->addPoint(getRealPosition());
+        }
+    }
 };
