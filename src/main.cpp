@@ -41,7 +41,8 @@ class $modify(TFHardStreak, HardStreak) {
         std::vector<CCPoint>& trailPath,
         float halfWidth,
         float extensionLength,
-        ccColor4B color
+        ccColor4B color,
+        bool pointedTip
     ) {
         if (trailPath.size() < 2 || !std::isfinite(halfWidth) ||
             !std::isfinite(extensionLength) || std::fabs(halfWidth) < 0.001f) return;
@@ -70,6 +71,15 @@ class $modify(TFHardStreak, HardStreak) {
         trailfix::fixPoints(
             trailPath, lastOffset, lastPoints, lastLabels, firstPoints
         );
+
+        // The original TrailFix tapers the end of the outer (main) band
+        // into a sharp point. Keep that visual behavior without tapering
+        // the inner white highlight band.
+        if (pointedTip && !m_isFlipped) {
+            const CCPoint tip = (firstPoints.back() + lastPoints.back()) * 0.5f;
+            firstPoints.back() = tip;
+            lastPoints.back() = tip;
+        }
 
         for (size_t i = 0; i + 1 < firstPoints.size(); i++) {
             if (firstPoints[i] != firstPoints[i + 1]) {
@@ -147,14 +157,14 @@ class $modify(TFHardStreak, HardStreak) {
         const ccColor4B mainColor = {
             getColor().r, getColor().g, getColor().b, getOpacity()
         };
-        drawBand(trailPath, relativeFactor, relativeFactor, mainColor);
+        drawBand(trailPath, relativeFactor, relativeFactor, mainColor, true);
 
         if (!m_isSolid) {
             const GLubyte innerOpacity = static_cast<GLubyte>(
                 std::clamp(static_cast<float>(getOpacity()) * 0.65f, 0.f, 255.f)
             );
             const ccColor4B innerColor = {255, 255, 255, innerOpacity};
-            drawBand(trailPath, relativeFactor / 3.f, relativeFactor, innerColor);
+            drawBand(trailPath, relativeFactor / 3.f, relativeFactor, innerColor, false);
         }
     }
 };
