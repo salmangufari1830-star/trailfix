@@ -1,4 +1,4 @@
-name: Build TrailFix for GD 2.208
+name: Build TrailFix for GD 2.2091
 
 on:
   workflow_dispatch:
@@ -28,6 +28,6 @@ jobs:
       - name: Upload build
         uses: actions/upload-artifact@v4
         with:
-          name: TrailFix-${{ matrix.target }}
+          name: TrailFix-GD-2.2091-${{ matrix.target }}
           path: "**/*.geode"
           if-no-files-found: error
