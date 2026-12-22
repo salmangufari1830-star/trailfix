@@ -6,6 +6,8 @@
 #include <vector>
 
 namespace trailfix {
+    using cocos2d::CCPoint;
+
     std::optional<CCPoint> getLineSegmentIntersection(
         CCPoint a1, CCPoint a2, CCPoint b1, CCPoint b2
     );
