@@ -8,6 +8,7 @@ project(trailfix VERSION 1.0.3)
 
 add_library(${PROJECT_NAME} SHARED
     src/main.cpp
+    src/utilities.cpp
     # Add any extra C++ source files here
 )
 
