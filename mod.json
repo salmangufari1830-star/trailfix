@@ -1,11 +1,11 @@
 {
-  "geode": "5.11.2",
+  "geode": "6.1.0",
   "gd": {
-    "android": "2.2081"
+    "android": "2.2091"
   },
   "id": "sabe.trailfix",
   "name": "TrailFix",
-  "version": "v1.0.3",
+  "version": "v1.1.0",
   "developer": "sabe",
   "description": "Trail rendering fix for Geometry Dash."
 }
