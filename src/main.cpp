@@ -156,3 +156,5 @@ class $modify(TFMirrorPlayerObject, PlayerObject) {
         }
     }
 };
+
+// GD 2.2081 mirror-direction trail history fix.
