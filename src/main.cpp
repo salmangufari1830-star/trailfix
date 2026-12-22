@@ -40,10 +40,11 @@ class $modify(TFHardStreak, HardStreak) {
     void drawBand(
         std::vector<CCPoint>& trailPath,
         float halfWidth,
+        float extensionLength,
         ccColor4B color
     ) {
         if (trailPath.size() < 2 || !std::isfinite(halfWidth) ||
-            std::fabs(halfWidth) < 0.001f) return;
+            !std::isfinite(extensionLength) || std::fabs(halfWidth) < 0.001f) return;
 
         const float firstOffset = m_isFlipped ? halfWidth : -halfWidth;
         const float lastOffset = m_isFlipped ? -halfWidth : halfWidth;
@@ -54,21 +55,21 @@ class $modify(TFHardStreak, HardStreak) {
         std::vector<bool> lastLabels;
 
         std::tie(firstPoints, firstLabels) =
-            trailfix::createOffset(trailPath, firstOffset, std::fabs(halfWidth));
+            trailfix::createOffset(trailPath, firstOffset, extensionLength);
         std::tie(lastPoints, lastLabels) =
-            trailfix::createOffset(trailPath, lastOffset, std::fabs(halfWidth));
+            trailfix::createOffset(trailPath, lastOffset, extensionLength);
 
         if (firstPoints.size() != trailPath.size() ||
             lastPoints.size() != trailPath.size()) return;
 
+        // Fix both sides of the offset band. Fixing only the first side can
+        // leave self-intersections in the opposite side of sharp wave turns.
         trailfix::fixPoints(
             trailPath, firstOffset, firstPoints, firstLabels, lastPoints
         );
-
-        // Collapse both sides to the center at the player's end. This keeps
-        // the pointed triangular tip instead of leaving a squared-off cap.
-        firstPoints.back() = trailPath.back();
-        lastPoints.back() = trailPath.back();
+        trailfix::fixPoints(
+            trailPath, lastOffset, lastPoints, lastLabels, firstPoints
+        );
 
         for (size_t i = 0; i + 1 < firstPoints.size(); i++) {
             if (firstPoints[i] != firstPoints[i + 1]) {
@@ -143,22 +144,17 @@ class $modify(TFHardStreak, HardStreak) {
         const float relativeFactor = 3.f * m_waveSize * m_pulseSize;
         if (!std::isfinite(relativeFactor) || std::fabs(relativeFactor) < 0.001f) return;
 
-        // Main colored trail. Triangles are written into HardStreak's own
-        // vertex buffer, retaining its normal Geometry Dash render pass.
         const ccColor4B mainColor = {
             getColor().r, getColor().g, getColor().b, getOpacity()
         };
-        drawBand(trailPath, relativeFactor, mainColor);
+        drawBand(trailPath, relativeFactor, relativeFactor, mainColor);
 
-        // The original draw-fix algorithm adds a soft inner layer for
-        // non-solid trails. Keep it so the trail remains visually readable
-        // when its normal render path overlaps foreground objects.
         if (!m_isSolid) {
             const GLubyte innerOpacity = static_cast<GLubyte>(
                 std::clamp(static_cast<float>(getOpacity()) * 0.65f, 0.f, 255.f)
             );
             const ccColor4B innerColor = {255, 255, 255, innerOpacity};
-            drawBand(trailPath, relativeFactor / 3.f, innerColor);
+            drawBand(trailPath, relativeFactor / 3.f, relativeFactor, innerColor);
         }
     }
 };
