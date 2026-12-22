@@ -16,44 +16,42 @@ class $modify(TFHardStreak, HardStreak) {
             return;
 
         clear();
-
-        const unsigned int pointCount = m_pointArray->count();
-        if (pointCount == 0 || getOpacity() == 0)
+        if (m_pointArray->count() == 0 || getOpacity() == 0)
             return;
 
-        const unsigned int strokeCount = m_isSolid ? 1 : 2;
+        const int strokeCount = m_isSolid ? 1 : 2;
         const CCPoint position = getPosition();
 
-        // HardStreak stores points in parent coordinates. Convert them to
-        // local coordinates for drawing, then restore them before returning.
-        for (unsigned int i = 0; i < pointCount; ++i) {
-            auto* node = static_cast<PointNode*>(m_pointArray->objectAtIndex(i));
-            if (!node)
-                break;
-            node->m_point -= position;
+        // Match the game's native HardStreak coordinate conversion.
+        CCObject* pointNode;
+        CCARRAY_FOREACH(m_pointArray, pointNode) {
+            static_cast<PointNode*>(pointNode)->m_point -= position;
         }
         m_currentPoint -= position;
 
-        for (unsigned int stroke = 0; stroke < strokeCount; ++stroke) {
-            for (unsigned int i = 0; i < pointCount; ++i) {
+        CCPoint points[4];
+
+        for (int stroke = 0; stroke < strokeCount; ++stroke) {
+            for (int i = 0; i < m_pointArray->count(); ++i) {
                 CCPoint current = static_cast<PointNode*>(m_pointArray->objectAtIndex(i))->m_point;
-                CCPoint next = (i + 1 < pointCount)
-                    ? static_cast<PointNode*>(m_pointArray->objectAtIndex(i + 1))->m_point
-                    : m_currentPoint;
+
+                CCPoint next;
+                if (i >= m_pointArray->count() - 1)
+                    next = m_currentPoint;
+                else
+                    next = static_cast<PointNode*>(m_pointArray->objectAtIndex(i + 1))->m_point;
 
                 if (current == next)
                     continue;
 
-                // The flipped state reverses the segment direction. Keep this
-                // behavior identical to the game's native HardStreak renderer.
-                if (m_isFlipped) {
-                    CCPoint temp = current;
-                    current = next;
-                    next = temp;
-                }
+                if (m_isFlipped)
+                    std::swap(current, next);
+
+                for (int j = 0; j < 4; ++j)
+                    points[j] = CCPointZero;
 
                 const float width = (stroke == 0 ? 6.0f : 2.0f) * m_waveSize * m_pulseSize;
-                if (!std::isfinite(width) || width <= 0.0001f)
+                if (width <= 0.0001f)
                     continue;
 
                 CCPoint cornerOffset = CCPointZero;
@@ -67,14 +65,13 @@ class $modify(TFHardStreak, HardStreak) {
                 }
 
                 const float absCornerX = std::fabs(cornerOffset.x);
-                const float tanValue = std::tanh(std::asinh(absCornerX / (width * 0.5f)));
-                const float unknownValue = std::fabs(tanValue * absCornerX);
+                const double tanValue = std::tanh(std::asinh(absCornerX / (width * 0.5f)));
+                const float unknownValue = std::fabs(static_cast<float>(tanValue) * absCornerX);
 
-                // Preserve the pointed wave-trail tip on the flipped side.
                 bool pointedTip = false;
-                if (i >= pointCount - 1 && stroke == 0 && m_isFlipped) {
+                if (i >= m_pointArray->count() - 1 && stroke == 0 && m_isFlipped) {
                     if (ccpDistance(current, next) > 10.0f) {
-                        const float value = std::fabs(tanValue * 4.0f);
+                        const float value = std::fabs(static_cast<float>(tanValue * 4.0));
                         current.x += 4.0f;
                         if (current.y >= next.y)
                             current.y -= value;
@@ -102,32 +99,31 @@ class $modify(TFHardStreak, HardStreak) {
                     }
                 }
 
-                CCPoint vertices[4];
                 if (nextOuter.y > currentOuter.y) {
                     currentOuter.y -= unknownValue;
                     nextOuter.y += unknownValue;
 
-                    vertices[0] = currentOuter - cornerOffset;
-                    vertices[1] = current + cornerOffset;
-                    vertices[2] = (pointedTip ? next : nextOuter) + cornerOffset;
-                    vertices[3] = next - cornerOffset;
+                    points[0] = currentOuter - cornerOffset;
+                    points[1] = current + cornerOffset;
+                    points[2] = (pointedTip ? next : nextOuter) + cornerOffset;
+                    points[3] = next - cornerOffset;
                 } else {
                     currentOuter.y += unknownValue;
                     nextOuter.y -= unknownValue;
 
-                    vertices[0] = current - cornerOffset;
-                    vertices[1] = currentOuter + cornerOffset;
-                    vertices[2] = next + cornerOffset;
-                    vertices[3] = (pointedTip ? next : nextOuter) - cornerOffset;
+                    points[0] = current - cornerOffset;
+                    points[1] = currentOuter + cornerOffset;
+                    points[2] = next + cornerOffset;
+                    points[3] = (pointedTip ? next : nextOuter) - cornerOffset;
                 }
 
-                _ccColor3B color = stroke == 0 ? getColor() : _ccColor3B{255, 255, 255};
+                const _ccColor3B color = stroke == 0 ? getColor() : _ccColor3B{255, 255, 255};
                 float opacity = static_cast<float>(getOpacity()) / 255.0f;
                 if (stroke != 0)
                     opacity *= 0.65f;
 
                 drawPolygon(
-                    vertices,
+                    points,
                     4,
                     {
                         color.r / 255.0f,
@@ -141,12 +137,9 @@ class $modify(TFHardStreak, HardStreak) {
             }
         }
 
-        // Restore the stored points exactly as they were before rendering.
-        for (unsigned int i = 0; i < pointCount; ++i) {
-            auto* node = static_cast<PointNode*>(m_pointArray->objectAtIndex(i));
-            if (!node)
-                break;
-            node->m_point += position;
+        // Restore the points exactly as the native renderer does.
+        CCARRAY_FOREACH(m_pointArray, pointNode) {
+            static_cast<PointNode*>(pointNode)->m_point += position;
         }
         m_currentPoint += position;
     }
