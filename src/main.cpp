@@ -1,5 +1,7 @@
 #include <Geode/Geode.hpp>
 #include <cmath>
+#include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 using namespace geode::prelude;
@@ -12,22 +14,58 @@ class $modify(TFHardStreak, HardStreak) {
 
     $override
     void updateStroke(float i_deltaTime) {
+        // Temporary diagnostics: log each HardStreak instance periodically.
+        // Pointer identity lets us compare the two player streak objects without
+        // assuming an undocumented P1/P2 ownership field.
+        static std::unordered_map<std::uintptr_t, unsigned> l_diagFrames;
+        const auto l_id = reinterpret_cast<std::uintptr_t>(this);
+        const unsigned l_frame = ++l_diagFrames[l_id];
+        const bool l_logThisFrame = (l_frame == 1 || l_frame % 60 == 0);
+
+        const size_t l_pointCount = m_pointArray ? m_pointArray->count() : 0;
+        if (l_logThisFrame) {
+            CCPoint l_first = CCPointZero;
+            CCPoint l_last = CCPointZero;
+            if (l_pointCount > 0) {
+                auto* l_firstNode = static_cast<PointNode*>(m_pointArray->objectAtIndex(0));
+                auto* l_lastNode = static_cast<PointNode*>(m_pointArray->objectAtIndex(l_pointCount - 1));
+                if (l_firstNode) l_first = l_firstNode->m_point;
+                if (l_lastNode) l_last = l_lastNode->m_point;
+            }
+
+            log::info(
+                "[TrailFix-DIAG] id={} parent={} draw={} opacity={} points={} solid={} flipped={} waveSize={} pulseSize={} pos=({}, {}) current=({}, {}) first=({}, {}) last=({}, {})",
+                l_id,
+                reinterpret_cast<std::uintptr_t>(getParent()),
+                m_drawStreak,
+                getOpacity(),
+                l_pointCount,
+                m_isSolid,
+                m_isFlipped,
+                m_waveSize,
+                m_pulseSize,
+                getPosition().x,
+                getPosition().y,
+                m_currentPoint.x,
+                m_currentPoint.y,
+                l_first.x,
+                l_first.y,
+                l_last.x,
+                l_last.y
+            );
+        }
+
         clear();
 
         if (!m_drawStreak || !m_pointArray || getOpacity() == 0) {
             return;
         }
 
-        const size_t l_pointCount = m_pointArray->count();
         if (l_pointCount == 0) {
             return;
         }
 
         const CCPoint l_position = getPosition();
-
-        // Build a stable local copy of the path. Do not mutate PointNode data:
-        // portal transitions can update the streak transform while points are
-        // still in the history array.
         std::vector<CCPoint> l_trailPath;
         l_trailPath.reserve(l_pointCount + 1);
 
@@ -53,9 +91,6 @@ class $modify(TFHardStreak, HardStreak) {
         }
 
         const size_t l_loopCount = m_isSolid ? 1 : 2;
-
-        // Preserve the original render order: draw the outer/inner pass across
-        // the complete path, while keeping the original four-vertex polygons.
         for (size_t l_loop = 0; l_loop < l_loopCount; l_loop++) {
             for (size_t i = 0; i + 1 < l_trailPath.size(); i++) {
                 CCPoint l_segmentStart = l_trailPath[i];
@@ -73,7 +108,6 @@ class $modify(TFHardStreak, HardStreak) {
 
                 const float l_size = m_waveSize * (l_loop == 0 ? 6.0f : 2.0f) * m_pulseSize;
                 CCPoint l_offset = CCPointZero;
-
                 if (l_size >= 1.0f && std::isfinite(l_size)) {
                     float l_angle = (atan2f(
                         l_segmentEnd.y - l_segmentStart.y,
@@ -81,9 +115,7 @@ class $modify(TFHardStreak, HardStreak) {
                     ) * 180.0f) / 3.141593f + 90.0f;
 
                     if (l_angle <= 360.0f) {
-                        if (l_angle > 0.0f) {
-                            l_angle += 360.0f;
-                        }
+                        if (l_angle > 0.0f) l_angle += 360.0f;
                     } else {
                         l_angle -= 360.0f;
                     }
@@ -124,9 +156,7 @@ class $modify(TFHardStreak, HardStreak) {
                     l_segmentEnd, l_segmentEnd
                 };
                 CCPoint l_bounds = CCPoint(fabsf(l_offset.x), l_yOffset);
-                if (l_verts[3].y <= l_verts[1].y) {
-                    l_bounds.y = -l_bounds.y;
-                }
+                if (l_verts[3].y <= l_verts[1].y) l_bounds.y = -l_bounds.y;
 
                 const bool l_startYLessThanEndY = l_verts[1].y < l_verts[3].y;
                 l_verts[1] -= l_bounds;
