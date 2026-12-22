@@ -1,144 +1,205 @@
 #include <Geode/Geode.hpp>
-#include <math.h>
+#include <Geode/modify/HardStreak.hpp>
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <vector>
 
 using namespace geode::prelude;
 
-#include <Geode/modify/HardStreak.hpp>
+namespace tf_drawfix {
+    constexpr float epsilon = 0.00001f;
+
+    CCPoint normalize(CCPoint const& point) {
+        float length = std::sqrt(point.x * point.x + point.y * point.y);
+        if (length <= epsilon) return CCPointZero;
+        return CCPoint(point.x / length, point.y / length);
+    }
+
+    std::optional<CCPoint> lineIntersection(
+        CCPoint const& a1, CCPoint const& a2,
+        CCPoint const& b1, CCPoint const& b2
+    ) {
+        CCPoint a = a2 - a1;
+        CCPoint b = b2 - b1;
+        float denominator = a.cross(b);
+        if (std::fabs(denominator) <= epsilon) return std::nullopt;
+
+        CCPoint delta = b1 - a1;
+        float t = delta.cross(b) / denominator;
+        float u = delta.cross(a) / denominator;
+
+        if (t < -epsilon || t > 1.f + epsilon ||
+            u < -epsilon || u > 1.f + epsilon) {
+            return std::nullopt;
+        }
+
+        return a1 + a * t;
+    }
+
+    // Build one side of the wave trail using miter joins.
+    // The source trail points are never modified.
+    std::vector<CCPoint> makeOffsetPath(
+        std::vector<CCPoint> const& path,
+        float distance
+    ) {
+        std::vector<CCPoint> result;
+        result.reserve(path.size());
+
+        if (path.size() < 2) return result;
+
+        for (size_t i = 0; i < path.size(); ++i) {
+            CCPoint current = path[i];
+
+            if (i == 0) {
+                CCPoint normal = normalize((current - path[i + 1]).getPerp());
+                result.push_back(current + normal * distance);
+                continue;
+            }
+
+            if (i + 1 == path.size()) {
+                CCPoint normal = normalize((current - path[i - 1]).getRPerp());
+                result.push_back(current + normal * distance);
+                continue;
+            }
+
+            CCPoint n1 = normalize((current - path[i - 1]).getRPerp());
+            CCPoint n2 = normalize((current - path[i + 1]).getPerp());
+            CCPoint bisector = normalize(n1 + n2);
+
+            if (bisector == CCPointZero) {
+                result.push_back(current + n1 * distance);
+                continue;
+            }
+
+            float denominator = std::sqrt(std::max(
+                0.05f,
+                0.5f + 0.5f * n1.dot(n2)
+            ));
+            result.push_back(current + bisector * (distance / denominator));
+        }
+
+        return result;
+    }
+
+    // Collapse the section of an offset path that folds back through itself.
+    // Keeping the point count unchanged preserves correspondence with the
+    // opposite side of the trail when the strip is triangulated.
+    void removeSelfIntersections(std::vector<CCPoint>& points) {
+        if (points.size() < 4) return;
+
+        size_t safety = points.size() * points.size();
+        bool changed = true;
+
+        while (changed && safety-- > 0) {
+            changed = false;
+
+            for (size_t i = 0; i + 2 < points.size() && !changed; ++i) {
+                for (size_t j = i + 2; j + 1 < points.size(); ++j) {
+                    auto intersection = lineIntersection(
+                        points[i], points[i + 1],
+                        points[j], points[j + 1]
+                    );
+
+                    if (!intersection) continue;
+
+                    for (size_t k = i + 1; k <= j; ++k) {
+                        points[k] = *intersection;
+                    }
+
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+}
+
 class $modify(TFHardStreak, HardStreak) {
-	static void onModify(auto& self) {
-		(void) self.setHookPriority("HardStreak::updateStroke", 99999999);
-	}
+    static void onModify(auto& self) {
+        (void) self.setHookPriority("HardStreak::updateStroke", 99999999);
+    }
 
-	$override
-	void updateStroke(float i_deltaTime) {
-		if (!m_drawStreak) {
-			return;
-		}
-		clear();
-		unsigned int l_pointCount = m_pointArray->count();
-		if (l_pointCount == 0) {
-			return;
-		}
-		if (getOpacity() == 0) {
-			return;
-		}
-		PointNode* l_curPointNode;
-		CCPoint l_startPoint;
-		CCPoint l_endPoint;
-		unsigned int l_loopCount = m_isSolid ? 1 : 2;
-		CCPoint l_position = getPosition();
-		
-		for (int i = 0; i < l_pointCount; i++) {
-			l_curPointNode = static_cast<PointNode*>(m_pointArray->objectAtIndex(i));
-			if (!l_curPointNode) break;
-			l_curPointNode->m_point = l_curPointNode->m_point-l_position;
-		}
-		m_currentPoint = m_currentPoint-l_position;
-		for (int l_loop = 0; l_loop < l_loopCount; l_loop++) {
-			for (int i = 0; i < l_pointCount; i++) {
-				l_startPoint = static_cast<PointNode*>(m_pointArray->objectAtIndex(i))->m_point;
-				if (i < l_pointCount-1) {
-					l_endPoint = static_cast<PointNode*>(m_pointArray->objectAtIndex(i+1))->m_point;
-				} else {
-					l_endPoint = m_currentPoint;
-				}
-				//l_startPoint-=l_position;
-				//l_endPoint-=l_position;
-				if (l_startPoint != l_endPoint) {
-					if (m_isFlipped) {
-						CCPoint l_temp = l_startPoint;
-						l_startPoint = l_endPoint;
-						l_endPoint = l_temp;
-					}
-					float l_size = m_waveSize * (l_loop == 0 ? 6 : 2) * m_pulseSize;
-					CCPoint l_offset = CCPointZero;
-					if (1.0f <= l_size) {
-						float l_angle = (atan2f(l_endPoint.y-l_startPoint.y, l_endPoint.x-l_startPoint.x) * 180.0f) / 3.141593 + 90.0;
-						if (l_angle <= 360.0f) {
-							if (l_angle > 0.0f) {
-								l_angle += 360.0f;
-							}
-						} else {
-							l_angle -= 360.0f;
-						}
-						l_angle = (l_angle * 3.141593) / 180.0f;
-						l_offset = CCPoint(cosf(l_angle)*l_size*0.5f,sinf(l_angle)*l_size*0.5f);
-					}
-					float l_mul = tanf(asinf(fabs(l_offset.x) / (l_size*0.5f)));
-					float l_yOffset = fabs(l_mul*fabs(l_offset.x));
-					bool l_cutoff;
-					if (i < l_pointCount-1 || l_loop != 0) {
-						l_cutoff = false;
-					} else {
-						l_cutoff = !m_isFlipped;
-						if (!m_isFlipped && 10.0f < fabs(ccpDistance(l_startPoint, l_endPoint))) {
-							float l_cutoffY = fabs(l_mul*4.0f);
-							if (!m_isFlipped) {
-								l_endPoint.x -= 4.0f;
-								if (l_endPoint.y <= l_startPoint.y) {
-									l_endPoint.y += l_cutoffY;
-								} else {
-									l_endPoint.y -= l_cutoffY;
-								}
-							} else {
-								l_startPoint.x += 4.0;
-								if (l_endPoint.y <= l_startPoint.y) {
-									l_startPoint.y -= l_cutoffY;
-								} else {
-									l_startPoint.y += l_cutoffY;
-								}
-							}
-						}
-					}
-					
-					CCPoint l_verts[4] = { l_startPoint, l_startPoint, l_endPoint, l_endPoint };
-					CCPoint l_bounds = CCPoint(fabs(l_offset.x),l_yOffset);
-					if (l_verts[3].y <= l_verts[1].y) {
-						l_bounds.y = -l_bounds.y;
-					}
-					bool l_startYLessThanEndY = l_verts[1].y < l_verts[3].y;
-					l_verts[1] -= l_bounds;
-					l_verts[3] += l_bounds;
-					
-					if (l_loop != 0) {
-						l_startPoint += l_bounds;
-						l_endPoint -= l_bounds;
-					}
-					if (l_startYLessThanEndY) {
-						l_verts[0] = l_verts[1];
-						l_verts[1] = l_startPoint;
-						l_verts[2] = l_verts[3];
-						l_verts[3] = l_endPoint;
-					} else {
-						l_verts[0] = l_startPoint;
-						l_verts[2] = l_endPoint;
-					}
+    $override
+    void updateStroke(float i_deltaTime) {
+        clear();
 
-					if (l_cutoff) {
-						l_verts[2] = l_endPoint;
-						l_verts[3] = l_endPoint;
-					}
+        if (!m_drawStreak || m_pointArray->count() == 0 || getOpacity() == 0) {
+            return;
+        }
 
-					l_verts[0] = l_verts[0] - l_offset;
-					l_verts[1] = l_verts[1] + l_offset;
-					l_verts[2] = l_verts[2] + l_offset;
-					l_verts[3] = l_verts[3] - l_offset;
-					_ccColor3B l_color = {255, 255, 255};
-					float l_opacity = getOpacity()/255.0f;
-					if (l_loop == 0) {
-						l_color = getColor();
-					} else {
-						l_opacity *= 0.65f;
-					}
-					drawPolygon(l_verts, 4, { l_color.r / 255.0f, l_color.g / 255.0f, l_color.b / 255.0f, l_opacity }, 0.0, { 0, 0, 0, 0 });
-				}
-			}
-		}
-		for (int i = 0; i < l_pointCount; i++) {
-			l_curPointNode = static_cast<PointNode*>(m_pointArray->objectAtIndex(i));
-			if (!l_curPointNode) break;
-			l_curPointNode->m_point = l_curPointNode->m_point+l_position;
-		}
-		m_currentPoint = m_currentPoint+l_position;
-	}
+        // Work in HardStreak-local coordinates without temporarily changing
+        // the game's stored PointNode coordinates.
+        CCPoint position = getPosition();
+        std::vector<CCPoint> trailPath;
+        trailPath.reserve(m_pointArray->count() + 1);
+
+        for (unsigned int i = 0; i < m_pointArray->count(); ++i) {
+            auto* pointNode = static_cast<PointNode*>(m_pointArray->objectAtIndex(i));
+            if (!pointNode) break;
+
+            CCPoint point = pointNode->m_point - position;
+            if (trailPath.empty() || trailPath.back() != point) {
+                trailPath.push_back(point);
+            }
+        }
+
+        CCPoint currentPoint = m_currentPoint - position;
+        if (trailPath.empty() || trailPath.back() != currentPoint) {
+            trailPath.push_back(currentPoint);
+        }
+
+        if (trailPath.size() < 2) return;
+
+        unsigned int loopCount = m_isSolid ? 1 : 2;
+        float flip = m_isFlipped ? -1.f : 1.f;
+
+        for (unsigned int loop = 0; loop < loopCount; ++loop) {
+            float halfWidth = m_waveSize * (loop == 0 ? 3.f : 1.f) * m_pulseSize;
+            if (halfWidth <= tf_drawfix::epsilon) continue;
+
+            std::vector<CCPoint> leftPoints =
+                tf_drawfix::makeOffsetPath(trailPath, halfWidth * flip);
+            std::vector<CCPoint> rightPoints =
+                tf_drawfix::makeOffsetPath(trailPath, -halfWidth * flip);
+
+            tf_drawfix::removeSelfIntersections(leftPoints);
+            tf_drawfix::removeSelfIntersections(rightPoints);
+
+            // Preserve TrailFix's pointed outer trail tip. The inner highlight
+            // remains unchanged, matching the original two-pass appearance.
+            if (loop == 0 && !m_isFlipped &&
+                ccpDistance(trailPath[trailPath.size() - 2], trailPath.back()) > 10.f) {
+                leftPoints.back() = trailPath.back();
+                rightPoints.back() = trailPath.back();
+            }
+
+            _ccColor3B color = loop == 0 ? getColor() : _ccColor3B{255, 255, 255};
+            float opacity = getOpacity() / 255.f;
+            if (loop != 0) opacity *= 0.65f;
+
+            ccColor4F fill = {
+                color.r / 255.f,
+                color.g / 255.f,
+                color.b / 255.f,
+                opacity
+            };
+
+            for (size_t i = 0; i + 1 < trailPath.size(); ++i) {
+                if (leftPoints[i] == leftPoints[i + 1] &&
+                    rightPoints[i] == rightPoints[i + 1]) {
+                    continue;
+                }
+
+                CCPoint vertices[4] = {
+                    leftPoints[i],
+                    rightPoints[i],
+                    rightPoints[i + 1],
+                    leftPoints[i + 1]
+                };
+
+                drawPolygon(vertices, 4, fill, 0.0, {0, 0, 0, 0});
+            }
+        }
+    }
 };
